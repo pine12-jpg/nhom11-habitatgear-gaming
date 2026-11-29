@@ -5,7 +5,7 @@ import api, { errMsg } from "../../api/client";
 import { useToast } from "../../context/ToastContext";
 import { formatDate } from "../../utils/format";
 
-/** US36 — Quản lý danh sách tài khoản khách hàng, có thể khóa tài khoản vi phạm */
+/** US36 — Quản lý danh sách tài khoản khách hàng, có thể khóa hoặc xóa tài khoản vi phạm */
 export default function AdminCustomers() {
   const [users, setUsers] = useState([]);
   const [q, setQ] = useState("");
@@ -35,6 +35,18 @@ export default function AdminCustomers() {
       setDays("");
       setReason("");
       setLockTarget(u);
+    }
+  }
+
+  async function deleteUser(u) {
+    const note = u.orderCount > 0 ? `\nTài khoản có ${u.orderCount} đơn hàng — đơn hàng vẫn được giữ lại trong hệ thống.` : "";
+    if (!window.confirm(`Xóa vĩnh viễn tài khoản "${u.name}"? Hành động này không thể hoàn tác.${note}`)) return;
+    try {
+      await api.delete(`/admin/users/${u.id}`);
+      toast.success("Đã xóa tài khoản.");
+      load();
+    } catch (err) {
+      toast.error(errMsg(err));
     }
   }
 
@@ -79,9 +91,12 @@ export default function AdminCustomers() {
                   <td>{u.locked ? <><span className="badge badge-cancelled">Đã khóa</span><div className="muted" style={{ fontSize: 12 }}>{u.lockedUntil ? `đến ${formatDate(u.lockedUntil)}` : "vĩnh viễn"}</div></> : <span className="badge badge-delivered">Hoạt động</span>}</td>
                   <td>
                     {u.role !== "admin" && (
-                      <button className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`} onClick={() => toggleLock(u)}>
-                        {u.locked ? "Mở khóa" : "Khóa"}
-                      </button>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`} onClick={() => toggleLock(u)}>
+                          {u.locked ? "Mở khóa" : "Khóa"}
+                        </button>
+                        <button className="btn btn-sm btn-danger" onClick={() => deleteUser(u)}>Xóa</button>
+                      </div>
                     )}
                   </td>
                 </tr>
