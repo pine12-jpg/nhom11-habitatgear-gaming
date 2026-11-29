@@ -647,3 +647,8 @@ body.has-payment-qr .cb-fab, body.has-payment-qr .cb-hint { display: none; }
 .mt-8 { margin-top: 8px; } .mt-16 { margin-top: 16px; } .mt-24 { margin-top: 24px; }
 .flex { display: flex; } .items-center { align-items: center; } .justify-between { justify-content: space-between; }
 .gap-8 { gap: 8px; } .gap-12 { gap: 12px; }
+
+/* Đơn khách không nhận hàng + banner cảnh báo */
+.badge-refused { background: #fdeceb; color: var(--red-700); border: 1px solid #f5b5b1; }
+.refuse-warning { background: #fff4e0; color: #7a4a05; border-bottom: 2px solid #f0a020; padding: 10px 16px; text-align: center; font-size: 14px; line-height: 1.5; }
+.refuse-warning strong { color: #b4540a; }

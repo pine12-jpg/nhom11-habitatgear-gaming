@@ -5,7 +5,7 @@ import api, { errMsg } from "../../api/client";
 import { useToast } from "../../context/ToastContext";
 import { formatDate } from "../../utils/format";
 
-/** US36 — Quản lý danh sách tài khoản khách hàng, có thể khóa hoặc xóa tài khoản vi phạm */
+/** US36 — Quản lý tài khoản khách hàng: khách đã đặt hàng không bị admin khóa/xóa tay; không nhận hàng quá 3 lần sẽ tự động khóa; admin có thể gửi cảnh báo */
 export default function AdminCustomers() {
   const [users, setUsers] = useState([]);
   const [q, setQ] = useState("");
@@ -35,6 +35,17 @@ export default function AdminCustomers() {
       setDays("");
       setReason("");
       setLockTarget(u);
+    }
+  }
+
+  async function warnUser(u) {
+    if (!window.confirm(`Gửi cảnh báo tới khách "${u.name}"?\nKhách đã không nhận hàng ${u.refusedCount}/3 lần. Không nhận quá 3 lần sẽ bị khóa tài khoản.`)) return;
+    try {
+      await api.put(`/admin/users/${u.id}/warn`);
+      toast.success("Đã gửi cảnh báo cho khách.");
+      load();
+    } catch (err) {
+      toast.error(errMsg(err));
     }
   }
 
@@ -76,7 +87,7 @@ export default function AdminCustomers() {
       <div className="card">
         <div className="table-wrap">
           <table className="data-table">
-            <thead><tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Đơn hàng</th><th>HSSV</th><th>Ngày tạo</th><th>Trạng thái</th><th></th></tr></thead>
+            <thead><tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Đơn hàng</th><th>Không nhận hàng</th><th>HSSV</th><th>Ngày tạo</th><th>Trạng thái</th><th></th></tr></thead>
             <tbody>
               {pager.pageItems.map((u) => (
                 <tr key={u.id}>
@@ -85,21 +96,32 @@ export default function AdminCustomers() {
                   <td>{u.phone || "—"}</td>
                   <td>{u.role === "admin" ? "Quản trị" : "Khách hàng"}</td>
                   <td>{u.orderCount}</td>
+                  <td>{u.refusedCount > 0 ? <span className="badge badge-refused">{u.refusedCount}/3 lần{u.warnCount > 0 ? " · đã cảnh báo" : ""}</span> : "—"}</td>
                   <td>{u.isHssv ? "✅" : "—"}</td>
                   <td>{formatDate(u.createdAt)}</td>
                   <td>{u.locked ? <><span className="badge badge-cancelled">Đã khóa</span><div className="muted" style={{ fontSize: 12 }}>{u.lockedUntil ? `đến ${formatDate(u.lockedUntil)}` : "vĩnh viễn"}</div></> : <span className="badge badge-delivered">Hoạt động</span>}</td>
                   <td>
                     {u.role !== "admin" && (
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`} onClick={() => toggleLock(u)}>
+                        <button
+                          className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`}
+                          disabled={!u.locked && u.orderCount > 0}
+                          title={!u.locked && u.orderCount > 0 ? "Không thể khóa tài khoản đã có đơn hàng (hệ thống tự khóa khi không nhận hàng quá 3 lần)" : ""}
+                          onClick={() => toggleLock(u)}
+                        >
                           {u.locked ? "Mở khóa" : "Khóa"}
                         </button>
+                        {!u.locked && u.refusedCount > 0 && (
+                          <button className="btn btn-sm btn-outline" onClick={() => warnUser(u)}>Cảnh báo</button>
+                        )}
                         <button
-          className="btn btn-sm btn-danger"
-          disabled={u.orderCount > 0}
-          title={u.orderCount > 0 ? "Không thể xóa tài khoản đã có đơn hàng" : ""}
-          onClick={() => deleteUser(u)}
-        >Xóa</button>
+                          className="btn btn-sm btn-danger"
+                          disabled={u.orderCount > 0}
+                          title={u.orderCount > 0 ? "Không thể xóa tài khoản đã có đơn hàng" : ""}
+                          onClick={() => deleteUser(u)}
+                        >
+                          Xóa
+                        </button>
                       </div>
                     )}
                   </td>

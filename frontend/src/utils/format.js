@@ -22,6 +22,7 @@ export const ORDER_STATUS_LABEL = {
   shipping: "Đang giao",
   delivered: "Đã giao",
   cancelled: "Đã hủy",
+  refused: "Khách không nhận hàng",
 };
 
 export const PAYMENT_STATUS_LABEL = {

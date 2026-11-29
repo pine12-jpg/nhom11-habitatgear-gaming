@@ -7,7 +7,7 @@ import { useToast } from "../../context/ToastContext";
 import { formatVND, formatDateTime, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "../../utils/format";
 import ProductImage from "../../components/ProductImage";
 
-const STATUSES = ["processing", "shipping", "delivered", "cancelled"];
+const STATUSES = ["processing", "shipping", "delivered", "cancelled", "refused"];
 
 /** US33 — Xem danh sách đơn hàng toàn hệ thống và cập nhật trạng thái xử lý */
 export default function AdminOrders() {
@@ -25,9 +25,17 @@ export default function AdminOrders() {
   useEffect(load, [status]);
 
   async function updateStatus(o, newStatus) {
+    if (newStatus === "refused") {
+      const ok = window.confirm(
+        `Ghi nhận khách "${o.customerName}" KHÔNG NHẬN đơn ${o.code}?\n\n• Các lần 1–3: khách bị cảnh báo.\n• Quá 3 lần (lần thứ 4): tài khoản bị khóa tự động.\n• Hàng được hoàn về kho.`
+      );
+      if (!ok) return;
+    }
     try {
-      await api.put(`/admin/orders/${o.id}/status`, { status: newStatus });
-      toast.success("Đã cập nhật trạng thái đơn hàng.");
+      const { data } = await api.put(`/admin/orders/${o.id}/status`, { status: newStatus });
+      if (data.customerAction === "warned") toast.success("Đã ghi nhận khách không nhận hàng và gửi CẢNH BÁO (không nhận quá 3 lần sẽ bị khóa).");
+      else if (data.customerAction === "locked") toast.success("Khách không nhận hàng quá 3 lần — tài khoản đã bị KHÓA tự động.");
+      else toast.success("Đã cập nhật trạng thái đơn hàng.");
       load();
     } catch (err) {
       toast.error(errMsg(err));
@@ -103,10 +111,14 @@ export default function AdminOrders() {
                         className="form-control"
                         style={{ padding: "5px 8px", fontSize: 12.5 }}
                         value={o.status}
-                        disabled={o.status === "cancelled" || o.status === "delivered"}
+                        disabled={o.status === "cancelled" || o.status === "delivered" || o.status === "refused"}
                         onChange={(e) => updateStatus(o, e.target.value)}
                       >
-                        {STATUSES.map((s) => <option key={s} value={s}>{ORDER_STATUS_LABEL[s]}</option>)}
+                        {STATUSES.map((s) => (
+                          <option key={s} value={s} disabled={s === "refused" && o.status !== "shipping" && o.status !== "refused"}>
+                            {ORDER_STATUS_LABEL[s]}
+                          </option>
+                        ))}
                       </select>
                     </td>
                     <td>
