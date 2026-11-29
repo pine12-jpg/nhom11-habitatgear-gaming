@@ -277,10 +277,12 @@ router.delete("/users/:id", (req, res) => {
   const u = users.find((x) => x.id === Number(req.params.id));
   if (!u) return res.status(404).json({ message: "Không tìm thấy tài khoản." });
   if (u.role === "admin") return res.status(400).json({ message: "Không thể xóa tài khoản quản trị viên." });
-  // Giữ lại đơn hàng & đánh giá của khách để không làm sai lệch thống kê doanh thu.
+  // Khách đã từng đặt hàng thì không được xóa (để giữ nguyên lịch sử đơn hàng & doanh thu)
   const orderCount = collection("orders").filter((o) => o.userId === u.id).length;
+  if (orderCount > 0)
+    return res.status(400).json({ message: `Không thể xóa: tài khoản này đã có ${orderCount} đơn hàng. Hãy dùng chức năng Khóa nếu cần.` });
   saveCollection("users", users.filter((x) => x.id !== u.id));
-  auditLog(req.user, "Xóa tài khoản khách hàng", `#${u.id} ${u.name}`, `${u.email || u.phone || ""} — ${orderCount} đơn hàng được giữ lại`);
+  auditLog(req.user, "Xóa tài khoản khách hàng", `#${u.id} ${u.name}`, u.email || u.phone || "");
   res.json({ message: "Đã xóa tài khoản." });
 });
 
