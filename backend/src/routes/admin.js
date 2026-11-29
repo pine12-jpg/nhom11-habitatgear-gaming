@@ -6,7 +6,7 @@
 const express = require("express");
 const { collection, saveCollection, nextId } = require("../db");
 const { authRequired, adminRequired } = require("../middleware/auth");
-const { auditLog, publicUser, sendMail } = require("../helpers");
+const { auditLog, publicUser, sendMail, activeLock } = require("../helpers");
 const { decorate } = require("./catalog");
 
 const router = express.Router();
@@ -14,8 +14,8 @@ router.use(authRequired, adminRequired);
 
 const ORDER_STATUSES = ["processing", "shipping", "delivered", "cancelled", "refused"];
 
-// Số lần khách từ chối nhận hàng: lần 1 => cảnh báo, từ lần 2 => tự động khóa tài khoản
-const REFUSE_LOCK_AT = 2;
+// Khách không nhận hàng: các lần 1..MAX_REFUSE bị cảnh báo; QUÁ MAX_REFUSE lần (lần thứ MAX_REFUSE + 1) => tự động khóa tài khoản
+const MAX_REFUSE = 3;
 
 /* ============ US31 — Quản lý sản phẩm ============ */
 router.get("/products", (req, res) => {
@@ -193,7 +193,7 @@ router.put("/orders/:id/status", (req, res) => {
   saveCollection("orders", orders);
   auditLog(req.user, "Cập nhật trạng thái đơn hàng", order.code, `${old} → ${status}`);
 
-  // Khách không nhận hàng: lần 1 cảnh báo, lần 2 trở đi khóa tài khoản
+  // Khách không nhận hàng: cảnh báo đến hết lần thứ MAX_REFUSE, quá MAX_REFUSE lần thì khóa tài khoản
   let customerAction = null;
   if (status === "refused") {
     const users = collection("users");
@@ -202,7 +202,7 @@ router.put("/orders/:id/status", (req, res) => {
       u.refusedCount = (u.refusedCount || 0) + 1;
       u.refusedOrders = [...(u.refusedOrders || []), order.code];
       u.lastRefusedOrder = order.code;
-      if (u.refusedCount >= REFUSE_LOCK_AT) {
+      if (u.refusedCount > MAX_REFUSE) {
         u.locked = true;
         u.lockedUntil = null; // khóa vĩnh viễn cho đến khi admin mở khóa
         u.lockReason = `Không nhận hàng ${u.refusedCount} lần (các đơn: ${u.refusedOrders.join(", ")}).`;
@@ -216,7 +216,7 @@ router.put("/orders/:id/status", (req, res) => {
         auditLog(req.user, "Cảnh báo khách không nhận hàng", `#${u.id} ${u.name}`, `Lần ${u.refusedCount} — đơn ${order.code}`);
         if (u.email)
           sendMail(u.email, "[GVN Gaming] Cảnh báo không nhận hàng",
-            `Xin chào ${u.name},\nĐơn hàng ${order.code} đã không được nhận.\nĐây là lần cảnh báo đầu tiên. Nếu lần sau tiếp tục không nhận hàng, tài khoản của bạn sẽ bị khóa.`);
+            `Xin chào ${u.name},\nĐơn hàng ${order.code} đã không được nhận (lần ${u.refusedCount}/${MAX_REFUSE}).\nNếu không nhận hàng quá ${MAX_REFUSE} lần, tài khoản của bạn sẽ bị khóa.`);
       }
       saveCollection("users", users);
     }
@@ -251,6 +251,9 @@ router.put("/users/:id/lock", (req, res) => {
   if (!u) return res.status(404).json({ message: "Không tìm thấy tài khoản." });
   if (u.role === "admin") return res.status(400).json({ message: "Không thể khóa tài khoản quản trị viên." });
   const wantLock = !!req.body?.locked;
+  // Khách đã đặt hàng thì admin không được tự khóa (chỉ hệ thống tự khóa khi không nhận hàng quá MAX_REFUSE lần)
+  if (wantLock && collection("orders").some((o) => o.userId === u.id))
+    return res.status(400).json({ message: `Không thể khóa tài khoản đã có đơn hàng. Tài khoản chỉ bị khóa tự động khi khách không nhận hàng quá ${MAX_REFUSE} lần.` });
   // Không được khóa tay khách chỉ vì đã đặt hàng: chỉ khóa khi khách từng không nhận hàng
   if (wantLock && !(u.refusedCount > 0))
     return res.status(400).json({ message: "Chỉ được khóa tài khoản khi khách đã từng không nhận hàng. Hãy ghi nhận 'Khách không nhận hàng' ở đơn đang giao." });
@@ -269,6 +272,24 @@ router.put("/users/:id/lock", (req, res) => {
   }
   saveCollection("users", users);
   auditLog(req.user, wantLock ? "Khóa tài khoản" : "Mở khóa tài khoản", `#${u.id} ${u.name}`, detail);
+  res.json(publicUser(u));
+});
+
+// Admin gửi cảnh báo thủ công cho khách đã từng không nhận hàng (chưa bị khóa)
+router.put("/users/:id/warn", (req, res) => {
+  const users = collection("users");
+  const u = users.find((x) => x.id === Number(req.params.id));
+  if (!u) return res.status(404).json({ message: "Không tìm thấy tài khoản." });
+  if (u.role === "admin") return res.status(400).json({ message: "Không thể cảnh báo tài khoản quản trị viên." });
+  if (!(u.refusedCount > 0)) return res.status(400).json({ message: "Khách chưa từng không nhận hàng, không cần cảnh báo." });
+  if (activeLock(u)) return res.status(400).json({ message: "Tài khoản đã bị khóa." });
+  u.warnCount = (u.warnCount || 0) + 1;
+  u.lastWarnedAt = new Date().toISOString();
+  saveCollection("users", users);
+  auditLog(req.user, "Gửi cảnh báo cho khách", `#${u.id} ${u.name}`, `Đã không nhận ${u.refusedCount}/${MAX_REFUSE} lần`);
+  if (u.email)
+    sendMail(u.email, "[GVN Gaming] Cảnh báo không nhận hàng",
+      `Xin chào ${u.name},\nBạn đã không nhận hàng ${u.refusedCount} lần. Nếu không nhận hàng quá ${MAX_REFUSE} lần, tài khoản của bạn sẽ bị khóa.\nVui lòng nhận hàng khi đặt đơn.`);
   res.json(publicUser(u));
 });
 

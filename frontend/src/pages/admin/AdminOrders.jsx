@@ -27,14 +27,14 @@ export default function AdminOrders() {
   async function updateStatus(o, newStatus) {
     if (newStatus === "refused") {
       const ok = window.confirm(
-        `Ghi nhận khách "${o.customerName}" KHÔNG NHẬN đơn ${o.code}?\n\n• Lần đầu: khách bị cảnh báo.\n• Từ lần thứ 2: tài khoản bị khóa tự động.\n• Hàng được hoàn về kho.`
+        `Ghi nhận khách "${o.customerName}" KHÔNG NHẬN đơn ${o.code}?\n\n• Các lần 1–3: khách bị cảnh báo.\n• Quá 3 lần (lần thứ 4): tài khoản bị khóa tự động.\n• Hàng được hoàn về kho.`
       );
       if (!ok) return;
     }
     try {
       const { data } = await api.put(`/admin/orders/${o.id}/status`, { status: newStatus });
-      if (data.customerAction === "warned") toast.success("Đã ghi nhận khách không nhận hàng và gửi CẢNH BÁO (lần sau sẽ bị khóa).");
-      else if (data.customerAction === "locked") toast.success("Khách không nhận hàng lần 2 — tài khoản đã bị KHÓA tự động.");
+      if (data.customerAction === "warned") toast.success("Đã ghi nhận khách không nhận hàng và gửi CẢNH BÁO (không nhận quá 3 lần sẽ bị khóa).");
+      else if (data.customerAction === "locked") toast.success("Khách không nhận hàng quá 3 lần — tài khoản đã bị KHÓA tự động.");
       else toast.success("Đã cập nhật trạng thái đơn hàng.");
       load();
     } catch (err) {
