@@ -178,7 +178,7 @@ router.post("/products/:id/reviews", authRequired, (req, res) => {
   if (!(r >= 1 && r <= 5)) return res.status(400).json({ message: "Số sao phải từ 1 đến 5." });
   if (!comment || comment.trim().length < 5) return res.status(400).json({ message: "Bình luận cần ít nhất 5 ký tự." });
 
-  const orders = collection("orders").filter((o) => o.userId === req.user.id && o.status !== "cancelled");
+  const orders = collection("orders").filter((o) => o.userId === req.user.id && o.status !== "cancelled" && o.status !== "refused");
   const orderIds = orders.map((o) => o.id);
   const purchased = collection("order_items").some((i) => orderIds.includes(i.orderId) && i.productId === productId);
   if (!purchased) return res.status(403).json({ message: "Bạn cần mua sản phẩm này trước khi đánh giá." });

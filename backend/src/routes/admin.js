@@ -6,13 +6,16 @@
 const express = require("express");
 const { collection, saveCollection, nextId } = require("../db");
 const { authRequired, adminRequired } = require("../middleware/auth");
-const { auditLog, publicUser } = require("../helpers");
+const { auditLog, publicUser, sendMail } = require("../helpers");
 const { decorate } = require("./catalog");
 
 const router = express.Router();
 router.use(authRequired, adminRequired);
 
-const ORDER_STATUSES = ["processing", "shipping", "delivered", "cancelled"];
+const ORDER_STATUSES = ["processing", "shipping", "delivered", "cancelled", "refused"];
+
+// Số lần khách từ chối nhận hàng: lần 1 => cảnh báo, từ lần 2 => tự động khóa tài khoản
+const REFUSE_LOCK_AT = 2;
 
 /* ============ US31 — Quản lý sản phẩm ============ */
 router.get("/products", (req, res) => {
@@ -166,13 +169,17 @@ router.put("/orders/:id/status", (req, res) => {
   const order = orders.find((o) => o.id === Number(req.params.id));
   if (!order) return res.status(404).json({ message: "Không tìm thấy đơn hàng." });
   if (order.status === "cancelled") return res.status(400).json({ message: "Đơn hàng đã hủy, không thể đổi trạng thái." });
+  if (order.status === "refused") return res.status(400).json({ message: "Đơn hàng đã ghi nhận khách không nhận, không thể đổi trạng thái." });
   if (order.status === "delivered" && status !== "delivered") return res.status(400).json({ message: "Đơn hàng đã giao, không thể đổi trạng thái." });
+  // Chỉ đơn ĐANG GIAO mới có thể bị khách từ chối nhận
+  if (status === "refused" && order.status !== "shipping")
+    return res.status(400).json({ message: "Chỉ ghi nhận 'Khách không nhận hàng' khi đơn đang ở trạng thái 'Đang giao'." });
 
   const old = order.status;
   order.status = status;
 
-  // Admin hủy đơn -> hoàn kho
-  if (status === "cancelled") {
+  // Admin hủy đơn / khách không nhận -> hoàn kho
+  if (status === "cancelled" || status === "refused") {
     const products = collection("products");
     collection("order_items").filter((i) => i.orderId === order.id).forEach((i) => {
       const p = products.find((x) => x.id === i.productId);
@@ -182,9 +189,39 @@ router.put("/orders/:id/status", (req, res) => {
   }
   // Giao thành công: COD coi như đã thu tiền
   if (status === "delivered" && order.paymentMethod === "cod") order.paymentStatus = "paid";
+  if (status === "refused") order.refusedAt = new Date().toISOString();
   saveCollection("orders", orders);
   auditLog(req.user, "Cập nhật trạng thái đơn hàng", order.code, `${old} → ${status}`);
-  res.json(order);
+
+  // Khách không nhận hàng: lần 1 cảnh báo, lần 2 trở đi khóa tài khoản
+  let customerAction = null;
+  if (status === "refused") {
+    const users = collection("users");
+    const u = users.find((x) => x.id === order.userId);
+    if (u && u.role !== "admin") {
+      u.refusedCount = (u.refusedCount || 0) + 1;
+      u.refusedOrders = [...(u.refusedOrders || []), order.code];
+      u.lastRefusedOrder = order.code;
+      if (u.refusedCount >= REFUSE_LOCK_AT) {
+        u.locked = true;
+        u.lockedUntil = null; // khóa vĩnh viễn cho đến khi admin mở khóa
+        u.lockReason = `Không nhận hàng ${u.refusedCount} lần (các đơn: ${u.refusedOrders.join(", ")}).`;
+        customerAction = "locked";
+        auditLog(req.user, "Tự động khóa tài khoản", `#${u.id} ${u.name}`, u.lockReason);
+        if (u.email)
+          sendMail(u.email, "[GVN Gaming] Tài khoản của bạn đã bị khóa",
+            `Xin chào ${u.name},\nBạn đã không nhận hàng ${u.refusedCount} lần nên tài khoản đã bị khóa.\nVui lòng liên hệ cửa hàng để được hỗ trợ.`);
+      } else {
+        customerAction = "warned";
+        auditLog(req.user, "Cảnh báo khách không nhận hàng", `#${u.id} ${u.name}`, `Lần ${u.refusedCount} — đơn ${order.code}`);
+        if (u.email)
+          sendMail(u.email, "[GVN Gaming] Cảnh báo không nhận hàng",
+            `Xin chào ${u.name},\nĐơn hàng ${order.code} đã không được nhận.\nĐây là lần cảnh báo đầu tiên. Nếu lần sau tiếp tục không nhận hàng, tài khoản của bạn sẽ bị khóa.`);
+      }
+      saveCollection("users", users);
+    }
+  }
+  res.json({ ...order, customerAction });
 });
 
 router.put("/orders/:id/payment", (req, res) => {
@@ -214,6 +251,9 @@ router.put("/users/:id/lock", (req, res) => {
   if (!u) return res.status(404).json({ message: "Không tìm thấy tài khoản." });
   if (u.role === "admin") return res.status(400).json({ message: "Không thể khóa tài khoản quản trị viên." });
   const wantLock = !!req.body?.locked;
+  // Không được khóa tay khách chỉ vì đã đặt hàng: chỉ khóa khi khách từng không nhận hàng
+  if (wantLock && !(u.refusedCount > 0))
+    return res.status(400).json({ message: "Chỉ được khóa tài khoản khi khách đã từng không nhận hàng. Hãy ghi nhận 'Khách không nhận hàng' ở đơn đang giao." });
   let detail = "";
   if (wantLock) {
     // days > 0: khóa tạm thời N ngày; để trống / 0: khóa vĩnh viễn
@@ -247,7 +287,7 @@ router.delete("/users/:id", (req, res) => {
 /* ============ US35 — Thống kê doanh thu theo ngày / tháng ============ */
 router.get("/stats", (req, res) => {
   const range = req.query.range === "month" ? "month" : "day";
-  const valid = collection("orders").filter((o) => o.status !== "cancelled");
+  const valid = collection("orders").filter((o) => o.status !== "cancelled" && o.status !== "refused");
 
   const series = [];
   const now = new Date();

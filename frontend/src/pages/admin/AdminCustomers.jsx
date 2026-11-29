@@ -5,7 +5,7 @@ import api, { errMsg } from "../../api/client";
 import { useToast } from "../../context/ToastContext";
 import { formatDate } from "../../utils/format";
 
-/** US36 — Quản lý danh sách tài khoản khách hàng, có thể khóa hoặc xóa tài khoản vi phạm */
+/** US36 — Quản lý danh sách tài khoản khách hàng: khóa khi khách từng không nhận hàng (lần 2 tự động khóa), có thể xóa tài khoản */
 export default function AdminCustomers() {
   const [users, setUsers] = useState([]);
   const [q, setQ] = useState("");
@@ -77,7 +77,7 @@ export default function AdminCustomers() {
       <div className="card">
         <div className="table-wrap">
           <table className="data-table">
-            <thead><tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Đơn hàng</th><th>HSSV</th><th>Ngày tạo</th><th>Trạng thái</th><th></th></tr></thead>
+            <thead><tr><th>Họ tên</th><th>Email</th><th>SĐT</th><th>Vai trò</th><th>Đơn hàng</th><th>Không nhận hàng</th><th>HSSV</th><th>Ngày tạo</th><th>Trạng thái</th><th></th></tr></thead>
             <tbody>
               {pager.pageItems.map((u) => (
                 <tr key={u.id}>
@@ -86,13 +86,19 @@ export default function AdminCustomers() {
                   <td>{u.phone || "—"}</td>
                   <td>{u.role === "admin" ? "Quản trị" : "Khách hàng"}</td>
                   <td>{u.orderCount}</td>
+                  <td>{u.refusedCount > 0 ? <span className="badge badge-refused">{u.refusedCount} lần{u.refusedCount === 1 ? " (đã cảnh báo)" : ""}</span> : "—"}</td>
                   <td>{u.isHssv ? "✅" : "—"}</td>
                   <td>{formatDate(u.createdAt)}</td>
                   <td>{u.locked ? <><span className="badge badge-cancelled">Đã khóa</span><div className="muted" style={{ fontSize: 12 }}>{u.lockedUntil ? `đến ${formatDate(u.lockedUntil)}` : "vĩnh viễn"}</div></> : <span className="badge badge-delivered">Hoạt động</span>}</td>
                   <td>
                     {u.role !== "admin" && (
                       <div style={{ display: "flex", gap: 6 }}>
-                        <button className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`} onClick={() => toggleLock(u)}>
+                        <button
+                          className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`}
+                          disabled={!u.locked && !(u.refusedCount > 0)}
+                          title={!u.locked && !(u.refusedCount > 0) ? "Chỉ khóa được khi khách từng không nhận hàng" : ""}
+                          onClick={() => toggleLock(u)}
+                        >
                           {u.locked ? "Mở khóa" : "Khóa"}
                         </button>
                         <button className="btn btn-sm btn-danger" onClick={() => deleteUser(u)}>Xóa</button>
