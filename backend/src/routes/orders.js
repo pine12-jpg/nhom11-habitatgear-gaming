@@ -5,7 +5,10 @@
 const express = require("express");
 const { collection, saveCollection, nextId } = require("../db");
 const { authRequired } = require("../middleware/auth");
-const { sendMail, formatVND } = require("../helpers");
+const { sendMail, formatVND, auditLog } = require("../helpers");
+
+// Khách tự hủy đơn: mỗi lần hủy hiện cảnh báo, đủ MAX_SELF_CANCEL lần thì tự động khóa tài khoản
+const MAX_SELF_CANCEL = 3;
 
 const router = express.Router();
 
@@ -244,7 +247,33 @@ router.post("/orders/:id/cancel", authRequired, (req, res) => {
     if (t) t.used = false;
     saveCollection("tradein_requests", tis);
   }
-  res.json(withItems(order));
+
+  // Đếm số lần khách tự hủy đơn: cảnh báo, đủ MAX_SELF_CANCEL lần thì khóa tài khoản
+  const users = collection("users");
+  const u = users.find((x) => x.id === req.user.id);
+  let cancelWarning = null;
+  if (u && u.role !== "admin") {
+    u.cancelCount = (u.cancelCount || 0) + 1;
+    u.cancelledOrders = [...(u.cancelledOrders || []), order.code];
+    const locked = u.cancelCount >= MAX_SELF_CANCEL;
+    if (locked) {
+      u.locked = true;
+      u.lockedUntil = null; // khóa vĩnh viễn cho đến khi admin mở khóa
+      u.lockReason = `Tự hủy đơn hàng ${u.cancelCount} lần (các đơn: ${u.cancelledOrders.join(", ")}).`;
+      auditLog(req.user, "Tự động khóa tài khoản", `#${u.id} ${u.name}`, u.lockReason);
+      if (u.email)
+        sendMail(u.email, "[GVN Gaming] Tài khoản của bạn đã bị khóa",
+          `Xin chào ${u.name},\nBạn đã tự hủy đơn hàng ${u.cancelCount} lần nên tài khoản đã bị khóa.\nVui lòng liên hệ cửa hàng để được hỗ trợ.`);
+    } else {
+      auditLog(req.user, "Cảnh báo khách tự hủy đơn", `#${u.id} ${u.name}`, `Lần ${u.cancelCount}/${MAX_SELF_CANCEL} — đơn ${order.code}`);
+      if (u.email)
+        sendMail(u.email, "[GVN Gaming] Cảnh báo hủy đơn hàng",
+          `Xin chào ${u.name},\nBạn vừa hủy đơn ${order.code} (lần ${u.cancelCount}/${MAX_SELF_CANCEL}).\nNếu hủy đủ ${MAX_SELF_CANCEL} đơn hàng, tài khoản của bạn sẽ bị khóa tự động.`);
+    }
+    saveCollection("users", users);
+    cancelWarning = { count: u.cancelCount, max: MAX_SELF_CANCEL, locked, lockReason: locked ? u.lockReason : "" };
+  }
+  res.json({ ...withItems(order), cancelWarning });
 });
 
 module.exports = router;
