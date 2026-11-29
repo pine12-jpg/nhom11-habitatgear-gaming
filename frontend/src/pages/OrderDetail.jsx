@@ -5,12 +5,14 @@ import { useToast } from "../context/ToastContext";
 import { formatVND, formatDateTime, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "../utils/format";
 import ProductImage from "../components/ProductImage";
 import PaymentQR from "../components/PaymentQR";
+import CancelWarningModal from "../components/CancelWarningModal";
 
 /** US18 (chi tiết đơn) + US19 — Hủy đơn hàng khi chưa giao đi */
 export default function OrderDetail() {
   const { id } = useParams();
   const [order, setOrder] = useState(null);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelWarn, setCancelWarn] = useState(null);
   const toast = useToast();
 
   function load() {
@@ -19,12 +21,19 @@ export default function OrderDetail() {
   useEffect(load, [id]);
 
   async function cancelOrder() {
-    if (!window.confirm("Bạn chắc chắn muốn hủy đơn hàng này?")) return;
+    if (!window.confirm("Bạn chắc chắn muốn hủy đơn hàng này?\n\nLưu ý: nếu hủy đủ 3 đơn hàng, tài khoản của bạn sẽ bị khóa tự động.")) return;
     setCancelling(true);
     try {
-      await api.post(`/orders/${id}/cancel`);
+      const { data } = await api.post(`/orders/${id}/cancel`);
       toast.success("Đã hủy đơn hàng.");
       load();
+      const w = data.cancelWarning;
+      if (w?.locked) {
+        // đủ số lần hủy: tài khoản bị khóa tự động -> hiện bảng thông báo khóa
+        window.dispatchEvent(new CustomEvent("gvn:locked", { detail: { permanent: true, lockedUntil: null, lockReason: w.lockReason } }));
+      } else if (w) {
+        setCancelWarn(w);
+      }
     } catch (err) {
       toast.error(errMsg(err));
     } finally {
@@ -88,6 +97,7 @@ export default function OrderDetail() {
       </div>
 
       <PaymentQR order={order} />
+      {cancelWarn && <CancelWarningModal info={cancelWarn} orderCode={order.code} onClose={() => setCancelWarn(null)} />}
     </div>
   );
 }
