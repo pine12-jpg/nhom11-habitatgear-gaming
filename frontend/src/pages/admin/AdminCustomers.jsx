@@ -50,7 +50,8 @@ export default function AdminCustomers() {
   }
 
   async function deleteUser(u) {
-    if (!window.confirm(`Xóa vĩnh viễn tài khoản "${u.name}"? Hành động này không thể hoàn tác.`)) return;
+    const note = u.orderCount > 0 ? `\nTài khoản có ${u.orderCount} đơn hàng — các đơn vẫn được giữ lại trong hệ thống.` : "";
+    if (!window.confirm(`Xóa vĩnh viễn tài khoản "${u.name}"? Hành động này không thể hoàn tác.${note}`)) return;
     try {
       await api.delete(`/admin/users/${u.id}`);
       toast.success("Đã xóa tài khoản.");
@@ -116,8 +117,8 @@ export default function AdminCustomers() {
                         )}
                         <button
                           className="btn btn-sm btn-danger"
-                          disabled={u.orderCount > 0}
-                          title={u.orderCount > 0 ? "Không thể xóa tài khoản đã có đơn hàng" : ""}
+                          disabled={u.orderCount > 0 && !u.locked}
+                          title={u.orderCount > 0 && !u.locked ? "Khách đã có đơn hàng chỉ xóa được khi tài khoản đã bị khóa" : ""}
                           onClick={() => deleteUser(u)}
                         >
                           Xóa
