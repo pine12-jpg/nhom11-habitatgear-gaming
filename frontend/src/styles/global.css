@@ -39,6 +39,10 @@ body {
   color: var(--gray-800);
   -webkit-font-smoothing: antialiased;
 }
+/* Footer luôn nằm sát đáy màn hình (trang ngắn như chi tiết đơn hàng không còn khoảng trống dưới footer) */
+#root { min-height: 100vh; display: flex; flex-direction: column; }
+#root > main { flex: 1 0 auto; }
+#root > .site-footer { flex-shrink: 0; }
 a { color: inherit; text-decoration: none; }
 img { max-width: 100%; display: block; }
 button { font-family: inherit; cursor: pointer; }
