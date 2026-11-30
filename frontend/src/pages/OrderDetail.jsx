@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import api, { errMsg } from "../api/client";
 import { useToast } from "../context/ToastContext";
+import { useAuth } from "../context/AuthContext";
 import { formatVND, formatDateTime, ORDER_STATUS_LABEL, PAYMENT_METHOD_LABEL, PAYMENT_STATUS_LABEL } from "../utils/format";
 import ProductImage from "../components/ProductImage";
 import PaymentQR from "../components/PaymentQR";
@@ -12,8 +13,10 @@ export default function OrderDetail() {
   const { id } = useParams();
   const [order, setOrder] = useState(null);
   const [cancelling, setCancelling] = useState(false);
-  const [cancelWarn, setCancelWarn] = useState(null);
+  const [showCancel, setShowCancel] = useState(false);
+  const { user, refreshMe } = useAuth();
   const toast = useToast();
+  const MAX_CANCEL = 3; // đủ 3 lần hủy đơn thì tài khoản bị khóa tự động
 
   function load() {
     api.get(`/orders/${id}`).then(({ data }) => setOrder(data)).catch(() => setOrder(false));
@@ -21,7 +24,6 @@ export default function OrderDetail() {
   useEffect(load, [id]);
 
   async function cancelOrder() {
-    if (!window.confirm("Bạn chắc chắn muốn hủy đơn hàng này?\n\nLưu ý: nếu hủy đủ 3 đơn hàng, tài khoản của bạn sẽ bị khóa tự động.")) return;
     setCancelling(true);
     try {
       const { data } = await api.post(`/orders/${id}/cancel`);
@@ -31,11 +33,13 @@ export default function OrderDetail() {
       if (w?.locked) {
         // đủ số lần hủy: tài khoản bị khóa tự động -> hiện bảng thông báo khóa
         window.dispatchEvent(new CustomEvent("gvn:locked", { detail: { permanent: true, lockedUntil: null, lockReason: w.lockReason } }));
-      } else if (w) {
-        setCancelWarn(w);
+      } else {
+        refreshMe().catch(() => {});
       }
+      setShowCancel(false);
     } catch (err) {
       toast.error(errMsg(err));
+      setShowCancel(false);
     } finally {
       setCancelling(false);
     }
@@ -89,15 +93,24 @@ export default function OrderDetail() {
           <div className="summary-row total"><span>Tổng cộng</span><span>{formatVND(order.total)}</span></div>
 
           {order.status === "processing" && (
-            <button className="btn btn-danger btn-block mt-16" onClick={cancelOrder} disabled={cancelling}>
-              {cancelling ? "Đang hủy…" : "Hủy đơn hàng"}
+            <button className="btn btn-danger btn-block mt-16" onClick={() => setShowCancel(true)} disabled={cancelling}>
+              Hủy đơn hàng
             </button>
           )}
         </div>
       </div>
 
       <PaymentQR order={order} />
-      {cancelWarn && <CancelWarningModal info={cancelWarn} orderCode={order.code} onClose={() => setCancelWarn(null)} />}
+      {showCancel && (
+        <CancelWarningModal
+          count={(user?.cancelCount || 0) + 1}
+          max={MAX_CANCEL}
+          orderCode={order.code}
+          busy={cancelling}
+          onConfirm={cancelOrder}
+          onClose={() => setShowCancel(false)}
+        />
+      )}
     </div>
   );
 }
