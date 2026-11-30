@@ -235,12 +235,20 @@ router.put("/orders/:id/payment", (req, res) => {
 });
 
 /* ============ US36 — Quản lý tài khoản khách hàng ============ */
+// Admin được khóa tay khi: khách chưa có đơn nào, hoặc khách từng hủy đơn / không nhận hàng
+function canAdminLock(u, orders) {
+  const mine = orders.filter((o) => o.userId === u.id);
+  if (mine.length === 0) return true;
+  return u.cancelCount > 0 || u.refusedCount > 0 || mine.some((o) => o.status === "cancelled" || o.status === "refused");
+}
+
 router.get("/users", (req, res) => {
   const orders = collection("orders");
   res.json(
     collection("users").map((u) => ({
       ...publicUser(u),
       orderCount: orders.filter((o) => o.userId === u.id).length,
+      lockable: canAdminLock(u, orders),
     }))
   );
 });
@@ -251,12 +259,9 @@ router.put("/users/:id/lock", (req, res) => {
   if (!u) return res.status(404).json({ message: "Không tìm thấy tài khoản." });
   if (u.role === "admin") return res.status(400).json({ message: "Không thể khóa tài khoản quản trị viên." });
   const wantLock = !!req.body?.locked;
-  // Khách đã đặt hàng thì admin không được tự khóa (chỉ hệ thống tự khóa khi không nhận hàng quá MAX_REFUSE lần)
-  if (wantLock && collection("orders").some((o) => o.userId === u.id))
-    return res.status(400).json({ message: `Không thể khóa tài khoản đã có đơn hàng. Tài khoản chỉ bị khóa tự động khi khách không nhận hàng quá ${MAX_REFUSE} lần.` });
-  // Không được khóa tay khách chỉ vì đã đặt hàng: chỉ khóa khi khách từng không nhận hàng
-  if (wantLock && !(u.refusedCount > 0))
-    return res.status(400).json({ message: "Chỉ được khóa tài khoản khi khách đã từng không nhận hàng. Hãy ghi nhận 'Khách không nhận hàng' ở đơn đang giao." });
+  // Khách đã đặt hàng (và chưa từng hủy đơn / không nhận hàng) thì admin không được tự khóa
+  if (wantLock && !canAdminLock(u, collection("orders")))
+    return res.status(400).json({ message: `Không thể khóa tài khoản đã có đơn hàng. Chỉ khóa được khi khách từng hủy đơn hoặc không nhận hàng (hệ thống cũng tự khóa khi không nhận hàng quá ${MAX_REFUSE} lần).` });
   let detail = "";
   if (wantLock) {
     // days > 0: khóa tạm thời N ngày; để trống / 0: khóa vĩnh viễn

@@ -105,8 +105,8 @@ export default function AdminCustomers() {
                       <div style={{ display: "flex", gap: 6 }}>
                         <button
                           className={`btn btn-sm ${u.locked ? "btn-outline" : "btn-danger"}`}
-                          disabled={!u.locked && u.orderCount > 0}
-                          title={!u.locked && u.orderCount > 0 ? "Không thể khóa tài khoản đã có đơn hàng (hệ thống tự khóa khi không nhận hàng quá 3 lần)" : ""}
+                          disabled={!u.locked && !u.lockable}
+                          title={!u.locked && !u.lockable ? "Khách đã đặt hàng chỉ khóa được khi từng hủy đơn hoặc không nhận hàng" : ""}
                           onClick={() => toggleLock(u)}
                         >
                           {u.locked ? "Mở khóa" : "Khóa"}
